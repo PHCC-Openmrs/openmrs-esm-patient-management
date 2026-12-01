@@ -37,16 +37,32 @@ export async function autoEnqueuePatientForVisit(patientUuid: string, visitUuid:
       return;
     }
 
-    const [{ data: queuesResponse }, { data: visitData }] = await Promise.all([
-      openmrsFetch<{ results: Array<Queue> }>(`${restBaseUrl}/queue?v=custom:(uuid,name)`),
-      openmrsFetch<{ location: { uuid: string } }>(`${restBaseUrl}/visit/${visitUuid}?v=custom:(location:(uuid))`),
-    ]);
+    const { data: visitData } = await openmrsFetch<{ location: { uuid: string } }>(
+      `${restBaseUrl}/visit/${visitUuid}?v=custom:(location:(uuid))`,
+    );
+    const visitLocationUuid = visitData?.location?.uuid;
+    if (!visitLocationUuid) {
+      console.error('Could not auto-queue patient: the visit has no location.');
+      return;
+    }
+
+    // Every facility runs its own "Front Desk", so the queue must be looked up at the visit's own
+    // location. An unscoped lookup took the first match across all locations, which put every
+    // Gaza City PHCC visit into Deir Al-Balah PHCC's Front Desk.
+    const { data: queuesResponse } = await openmrsFetch<{ results: Array<Queue> }>(
+      `${restBaseUrl}/queue?v=custom:(uuid,name,location:(uuid))&location=${visitLocationUuid}`,
+    );
 
     const defaultQueue = queuesResponse?.results?.find(
-      (queue) => queue.name?.toLowerCase() === defaultInitialServiceQueue.toLowerCase(),
+      (queue) =>
+        queue.name?.toLowerCase() === defaultInitialServiceQueue.toLowerCase() &&
+        queue.location?.uuid === visitLocationUuid,
     );
     if (!defaultQueue) {
-      console.error(`Could not auto-queue patient: no queue named "${defaultInitialServiceQueue}" was found.`);
+      // Rather leave the patient unqueued than put them in another facility's queue.
+      console.error(
+        `Could not auto-queue patient: no queue named "${defaultInitialServiceQueue}" at the visit's location (${visitLocationUuid}).`,
+      );
       return;
     }
 
@@ -57,7 +73,7 @@ export async function autoEnqueuePatientForVisit(patientUuid: string, visitUuid:
       concepts.defaultPriorityConceptUuid,
       concepts.defaultTransitionStatus,
       0,
-      visitData?.location?.uuid,
+      visitLocationUuid,
       visitQueueNumberAttributeUuid,
     );
 
