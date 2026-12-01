@@ -20,6 +20,8 @@ import {
   mockQueuesForComboBox,
   mockQueueNoPriorities,
   mockQueueNoStatuses,
+  mockQueueSurgery,
+  mockQueueTriage,
 } from '__mocks__';
 import { renderWithSwr } from 'tools';
 import { type ConfigObject, configSchema } from '../config-schema';
@@ -461,6 +463,31 @@ describe('QueueEntryActionModal', () => {
       await user.click(altQueueOption);
 
       expect(screen.getByRole('radio', { name: /Urgent/i })).toBeChecked();
+    });
+  });
+
+  describe("current queue at another location than the session's", () => {
+    afterEach(() => {
+      mockUseQueues.mockReturnValue({ queues: mockQueues });
+    });
+
+    it('fetches the current queue and preselects it with its priorities', async () => {
+      // Session location only has Triage; Alice's entry is in Surgery (another location).
+      mockUseQueues.mockReturnValue({ queues: [mockQueueTriage] });
+      mockOpenmrsFetch.mockResolvedValue({ data: mockQueueSurgery } as FetchResponse);
+      renderWithSwr(<QueueEntryActionModal {...defaultProps} />);
+
+      expect(await screen.findByRole('radio', { name: /Surgery - Surgery \(Current\)/i })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /Triage - Triage/i })).not.toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Urgent' })).toBeChecked();
+      expect(mockOpenmrsFetch).toHaveBeenCalledWith(expect.stringContaining(`/queue/${mockQueueSurgery.uuid}?v=`));
+    });
+
+    it('does not fetch the current queue when the session location already has it', () => {
+      renderWithSwr(<QueueEntryActionModal {...defaultProps} />);
+
+      expect(screen.getByRole('radio', { name: /Surgery - Surgery \(Current\)/i })).toBeChecked();
+      expect(mockOpenmrsFetch).not.toHaveBeenCalledWith(expect.stringContaining(`/queue/${mockQueueSurgery.uuid}`));
     });
   });
 

@@ -27,6 +27,7 @@ import {
 } from '@openmrs/esm-framework';
 import { useMutateQueueEntries } from '../hooks/useQueueEntries';
 import { useQueues } from '../hooks/useQueues';
+import { useQueueByUuid } from '../hooks/useQueueByUuid';
 import { time12HourFormatRegexPattern } from '../constants';
 import { getErrorMessage, isAlreadyEndedQueueEntryError, isDuplicateQueueEntryError } from './queue-entry-error.utils';
 import { convertTime12to24, type amPm } from './time-helpers';
@@ -123,7 +124,18 @@ export const QueueEntryActionModal: React.FC<QueueEntryActionModalProps> = ({
   // Scoped to the logged-in user's current session location, so staff working at one
   // facility only see that facility's rooms/queues to move patients into.
   const { sessionLocation } = useSession();
-  const { queues } = useQueues(sessionLocation?.uuid);
+  const { queues: locationQueues, isLoading: isLoadingLocationQueues } = useQueues(sessionLocation?.uuid);
+  // The queue table lists patients by their *visit* location, so the patient's current queue can
+  // belong to another location (e.g. visit at Gaza City PHCC, queue "Front Desk" at Deir Al-Balah
+  // PHCC). Without it in the list nothing is preselected, no priorities load and Move stays
+  // disabled - so fetch it on its own and show it as the "(Current)" option.
+  const isCurrentQueueMissing =
+    !isLoadingLocationQueues && !locationQueues.some((q) => q.uuid === queueEntry.queue.uuid);
+  const { queue: currentQueue } = useQueueByUuid(isCurrentQueueMissing ? queueEntry.queue.uuid : null);
+  const queues = useMemo(
+    () => (isCurrentQueueMissing && currentQueue ? [currentQueue, ...locationQueues] : locationQueues),
+    [isCurrentQueueMissing, currentQueue, locationQueues],
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<{
     type: 'duplicate' | 'error';
