@@ -5,3 +5,11 @@
 .grid {
   grid-template-columns: repeat(1, minmax(0, 1fr));
 }
+
+.noAccess {
+  margin: 2rem;
+}
+
+.noAccessTitle {
+  margin-bottom: 1rem;
+}
