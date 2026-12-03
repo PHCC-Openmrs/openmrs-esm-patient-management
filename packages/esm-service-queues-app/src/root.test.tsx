@@ -1,7 +1,16 @@
 import React from 'react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import Root from './root.component';
+import { type Session, userHasAccess, useSession } from '@openmrs/esm-framework';
+import Root, { QUEUE_ADMIN_PRIVILEGE, QUEUE_SCREEN_PRIVILEGE } from './root.component';
+
+function loginWithPrivileges(...privileges: Array<string>) {
+  vi.mocked(useSession).mockReturnValue({
+    authenticated: true,
+    sessionId: 'session-id',
+    user: { privileges: privileges.map((display) => ({ display })), roles: [] },
+  } as unknown as Session);
+}
 
 vi.mock('./home.component', () => ({
   __esModule: true,
@@ -28,6 +37,10 @@ vi.mock('./admin/admin-page/admin-page.component', () => ({
 describe('Root Component', () => {
   beforeEach(() => {
     window.getOpenmrsSpaBase = vi.fn().mockReturnValue('/openmrs/spa/');
+    vi.mocked(userHasAccess).mockImplementation((privilege, user) =>
+      user.privileges.some((p) => p.display === privilege),
+    );
+    loginWithPrivileges(QUEUE_ADMIN_PRIVILEGE, QUEUE_SCREEN_PRIVILEGE);
   });
 
   it('renders Home component for "/" route', () => {
@@ -57,6 +70,22 @@ describe('Root Component', () => {
     window.history.pushState({}, 'Admin Page', '/openmrs/spa/home/service-queues/admin');
     render(<Root />);
     expect(screen.getByTestId('admin-page-component')).toBeInTheDocument();
+  });
+
+  it('blocks the queue screen for a user without the queue screen privilege', () => {
+    loginWithPrivileges(QUEUE_ADMIN_PRIVILEGE);
+    window.history.pushState({}, 'Queue Screen', '/openmrs/spa/home/service-queues/screen');
+    render(<Root />);
+    expect(screen.queryByTestId('queue-screen-component')).not.toBeInTheDocument();
+    expect(screen.getByText("You don't have access to this page")).toBeInTheDocument();
+  });
+
+  it('blocks the admin page for a user without the queue admin privilege', () => {
+    loginWithPrivileges(QUEUE_SCREEN_PRIVILEGE);
+    window.history.pushState({}, 'Admin Page', '/openmrs/spa/home/service-queues/admin');
+    render(<Root />);
+    expect(screen.queryByTestId('admin-page-component')).not.toBeInTheDocument();
+    expect(screen.getByText("You don't have access to this page")).toBeInTheDocument();
   });
 
   it('uses correct basename from getOpenmrsSpaBase', () => {
