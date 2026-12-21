@@ -2,12 +2,12 @@ import { useMemo } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
 import dayjs from 'dayjs';
 import { type ConfigObject } from '../config-schema';
+import { type QueueEntry } from '../types';
 import { dedupeQueueEntriesByPatient, isQueueEntryFromToday } from '../service-queues.resource';
 import { ALL_QUEUE_STATUSES_UUID, useServiceQueuesStore } from '../store/store';
 import { useColumns } from '../queue-table/cells/columns.resource';
-import { useActiveProgramsForPatients } from './usePatientPrograms';
 import { visitHasServiceProgram } from '../queue-table/visit-services';
-import { useQueueEntries } from './useQueueEntries';
+import { useQueueEntryBoard } from './useQueueEntryBoard';
 
 /**
  * The single source of truth for "who is in the queue right now", shared by the queue table and
@@ -39,13 +39,11 @@ import { useQueueEntries } from './useQueueEntries';
  * queues - exactly as the "All" option already does - and apply the queue filter client-side,
  * after the dedup has settled which entry is the patient's current one.
  *
- * Location is likewise not sent as a search param: the REST endpoint's `location` filter matches
- * the location of the entry's *queue* (`q.location`), whereas this view - and the table's own
- * Location column - scope by the location of the patient's *visit*. Filtering server-side by
- * queue location counted a different population than the table displayed: a patient whose visit
- * is at location A but who was placed in a queue belonging to location B was counted at B while
- * being listed at A. So fetch across locations and filter by visit location client-side, against
- * selectedQueueLocationUuid (which mirrors the session location unless the user picks another).
+ * Location is applied by the visit's location, not the queue's: the queue-entry-board endpoint picks
+ * each patient's latest entry across every location first and only then keeps those whose visit is
+ * at selectedQueueLocationUuid (which mirrors the session location unless the user picks another),
+ * so the board and the table's own Location column count the same population. The client-side
+ * filter below repeats it.
  */
 export function useCurrentQueueEntries() {
   const { concepts } = useConfig<ConfigObject>();
@@ -78,25 +76,32 @@ export function useCurrentQueueEntries() {
       // yesterday's bound until something else invalidates it, which only ever widens the
       // window by a day - the client-side filter stays the authority on what is shown.
       startedOnOrAfter: dayjs().startOf('day').toISOString(),
-      // Have the server apply the same per-patient "keep only the latest" reduction the dedup below
-      // does, over this same population. Each patient leaves an ended entry behind in every room
-      // they pass through, so most of a busy day's entries are superseded ones the dedup would only
-      // discard - and serializing them was most of the load time. The client-side dedup stays as
-      // the authority (and covers servers whose queue module predates this param, which ignore it).
-      latestPerPatient: true,
+      // The board endpoint always reduces to each patient's latest entry, over this same population.
+      // Scope by the visit's location on the server too, so only that facility's rows are read;
+      // the client-side filter below stays as the authority.
+      location: selectedQueueLocationUuid || undefined,
     }),
-    [selectedServiceUuid, concepts.defaultTransitionStatus, concepts.defaultFinishedServiceStatus],
+    [
+      selectedServiceUuid,
+      selectedQueueLocationUuid,
+      concepts.defaultTransitionStatus,
+      concepts.defaultFinishedServiceStatus,
+    ],
   );
 
-  const { queueEntries, isLoading, isPartial, error, isValidating } = useQueueEntries(searchCriteria);
+  const { queueEntries, isLoading, isPartial, error, isValidating } = useQueueEntryBoard(searchCriteria);
 
-  // Program enrollment isn't part of the queue-entry representation, so it can't be filtered
-  // server-side -- only fetched (and filtered) once we know which patients are in the queue.
-  const patientUuidsNeedingProgramCheck = useMemo(
-    () => (selectedProgramUuid ? (queueEntries ?? []).map((entry) => entry.patient?.uuid).filter(Boolean) : []),
-    [queueEntries, selectedProgramUuid],
-  );
-  const { programsByPatientUuid } = useActiveProgramsForPatients(patientUuidsNeedingProgramCheck);
+  // Each board entry carries its patient's active enrollments, so the Service type filter needs no
+  // programenrollment request per patient.
+  const programsByPatientUuid = useMemo(() => {
+    const map: Record<string, NonNullable<QueueEntry['patientPrograms']>> = {};
+    (queueEntries ?? []).forEach((entry) => {
+      if (entry.patient?.uuid) {
+        map[entry.patient.uuid] = entry.patientPrograms ?? [];
+      }
+    });
+    return map;
+  }, [queueEntries]);
 
   const currentQueueEntries = useMemo(() => {
     // A patient can legitimately have more than one entry today (e.g. finishing one visit and

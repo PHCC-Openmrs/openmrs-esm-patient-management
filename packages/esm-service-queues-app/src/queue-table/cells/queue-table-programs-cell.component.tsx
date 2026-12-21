@@ -3,7 +3,11 @@ import { useVisitServicePrograms } from '../../hooks/usePatientPrograms';
 import { type QueueTableColumnFunction, type QueueTableCellComponentProps } from '../../types';
 
 export const QueueTableProgramsCell = ({ queueEntry }: QueueTableCellComponentProps) => {
-  const { programs, isLoading } = useVisitServicePrograms(queueEntry.patient?.uuid, queueEntry.visit);
+  const { programs, isLoading } = useVisitServicePrograms(
+    queueEntry.patient?.uuid,
+    queueEntry.visit,
+    queueEntry.patientPrograms,
+  );
 
   if (isLoading) {
     return <>--</>;

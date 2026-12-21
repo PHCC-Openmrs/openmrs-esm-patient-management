@@ -115,14 +115,27 @@ export function useActiveProgramsForPatients(patientUuids: Array<string>) {
  * visit's "Service" attribute, or -- for a visit without one -- the active enrollments that began
  * with the visit. A patient's other open enrollments, from earlier visits, are not the visit's.
  */
-export function useVisitServicePrograms(patientUuid: string, visit?: Visit | null) {
-  const { activePrograms, isLoading: isLoadingEnrollments } = useActivePatientPrograms(patientUuid);
+export function useVisitServicePrograms(
+  patientUuid: string,
+  visit?: Visit | null,
+  knownEnrollments?: Array<PatientProgram>,
+) {
+  // A visit's Service attribute answers this without a request; so do enrollments that came with the
+  // queue entry (the queue-entry-board endpoint includes them). Only otherwise are they fetched.
+  const serviceProgramUuids = useMemo(() => getVisitServiceProgramUuids(visit), [visit]);
+  const needsFetch = !serviceProgramUuids && !knownEnrollments;
+  const { activePrograms: fetchedPrograms, isLoading: isLoadingEnrollments } = useActivePatientPrograms(
+    needsFetch ? patientUuid : null,
+  );
+  const activePrograms = useMemo(
+    () => (knownEnrollments ? knownEnrollments.filter((enrollment) => !enrollment.dateCompleted) : fetchedPrograms),
+    [knownEnrollments, fetchedPrograms],
+  );
   const { data, isLoading: isLoadingPrograms } = useSWRImmutable<{
     data: { results: Array<{ uuid: string; name: string }> };
   }>(`${restBaseUrl}/program?v=custom:(uuid,name)`, openmrsFetch, { refreshInterval: metadataRefreshIntervalMs });
 
   const programs = useMemo(() => {
-    const serviceProgramUuids = getVisitServiceProgramUuids(visit);
     if (serviceProgramUuids) {
       const namesByUuid = new Map((data?.data?.results ?? []).map((program) => [program.uuid, program.name]));
       return serviceProgramUuids
@@ -133,7 +146,7 @@ export function useVisitServicePrograms(patientUuid: string, visit?: Visit | nul
       uuid: enrollment.program.uuid,
       name: enrollment.program.name as string,
     }));
-  }, [visit, data?.data?.results, activePrograms]);
+  }, [serviceProgramUuids, visit, data?.data?.results, activePrograms]);
 
-  return { programs, isLoading: isLoadingEnrollments || isLoadingPrograms };
+  return { programs, isLoading: (needsFetch && isLoadingEnrollments) || isLoadingPrograms };
 }
