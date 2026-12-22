@@ -32,6 +32,13 @@ vi.mock('../../hooks/useQueueEntries', async () => ({
   useQueueEntries: vi.fn(),
 }));
 
+// The Service queues board reads through useQueueEntryBoard; route it to the useQueueEntries mock
+// above so these tests keep describing the rows the board receives.
+vi.mock('../../hooks/useQueueEntryBoard', async () => {
+  const queueEntries = await import('../../hooks/useQueueEntries');
+  return { useQueueEntryBoard: (criteria) => queueEntries.useQueueEntries(criteria) };
+});
+
 function makeEntry(overrides: Partial<QueueEntry>): QueueEntry {
   return {
     uuid: 'entry-uuid',
@@ -82,10 +89,9 @@ describe('service queues metrics cards', () => {
 
     const criteria = mockUseQueueEntries.mock.calls[0][0];
     expect(criteria).not.toHaveProperty('isEnded');
-    // No `location` param: the endpoint filters that by the *queue's* location, while the queue
-    // table scopes by the *visit's* location - so location is applied client-side instead, and
-    // sending it here would count a different population than the table below these cards.
-    expect(criteria).not.toHaveProperty('location');
+    // The board endpoint's `location` is the *visit's* location - the same one the queue table
+    // scopes by - so the cards and the table below them count the same population.
+    expect(criteria.location).toBe(mockSession.data.sessionLocation.uuid);
     expect(criteria).toEqual(
       expect.objectContaining({
         status: [defaultTransitionStatus, defaultFinishedServiceStatus],

@@ -15,6 +15,13 @@ vi.mock('./useQueueEntries', () => ({
   }),
 }));
 
+// The Service queues board reads through useQueueEntryBoard; route it to the useQueueEntries mock
+// above so these tests keep describing the rows the board receives.
+vi.mock('./useQueueEntryBoard', async () => {
+  const queueEntries = await import('./useQueueEntries');
+  return { useQueueEntryBoard: (criteria) => queueEntries.useQueueEntries(criteria) };
+});
+
 vi.mock('./usePatientPrograms', () => ({
   useActiveProgramsForPatients: vi.fn().mockReturnValue({ programsByPatientUuid: {}, isLoading: false }),
 }));
@@ -50,13 +57,12 @@ describe('useCurrentQueueEntries', () => {
     expect(dayjs(searchCriteria.startedOnOrAfter).isAfter(dayjs().startOf('day'))).toBe(false);
   });
 
-  it("asks the server for only each patient's latest entry", () => {
-    // Most of a busy day's entries are superseded room steps the per-patient dedup discards;
-    // fetching (and serializing) them was most of the table's load time.
+  it("reads the board, which always reduces to each patient's latest entry, scoped to today", () => {
     renderHook(() => useCurrentQueueEntries());
 
     const [searchCriteria] = mockUseQueueEntries.mock.calls[0];
 
-    expect(searchCriteria.latestPerPatient).toBe(true);
+    expect(searchCriteria.startedOnOrAfter).toBeDefined();
+    expect(searchCriteria).not.toHaveProperty('latestPerPatient');
   });
 });

@@ -213,6 +213,8 @@ export function useMutateQueueEntries() {
   const { mutate, cache } = useSWRConfig();
   const mutateQueueEntries = useCallback(() => {
     invalidateSharedQueueEntryFetches();
+    // The Service queues board keeps its own list (see useQueueEntryBoard); refresh it too.
+    window.dispatchEvent(new CustomEvent('queue-entry-board-refresh'));
     const promises: Promise<unknown>[] = [];
     for (const key of cache.keys()) {
       if (key.includes(`${restBaseUrl}/queue-entry`) || key.includes(`${restBaseUrl}/visit-queue-entry`)) {

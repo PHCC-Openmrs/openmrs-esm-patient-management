@@ -390,6 +390,11 @@ export interface QueueEntry {
   sortWeight: number;
   queueComingFrom: Queue;
   previousQueueEntry: QueueEntry;
+  /**
+   * The patient's active program enrollments. Only entries from the queue-entry-board endpoint
+   * carry it; it spares the Service type column and filter a programenrollment request per patient.
+   */
+  patientPrograms?: Array<PatientProgram>;
 }
 
 export interface QueueOccupancy {

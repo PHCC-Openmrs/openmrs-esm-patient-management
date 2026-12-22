@@ -24,3 +24,15 @@ export const QUEUE_ENTRY_ALREADY_ENDED_ERROR = 'queue entry that has already end
  * while the screen is open - used to be re-fetched as often as the queue itself.
  */
 export const metadataRefreshIntervalMs = 5 * 60 * 1000;
+
+/**
+ * How often the Service queues board re-reads its list from the queue-entry-board endpoint: first
+ * page of rows, then the rest in the background, then swapped in at once.
+ */
+export const boardResyncIntervalMs = 40 * 1000;
+
+/** Rows in the board's first request, so the table can show something at once. */
+export const boardFirstPageSize = 10;
+
+/** Rows in each of the board's follow-up requests (the endpoint caps it at 500). */
+export const boardPageSize = 500;

@@ -22,6 +22,13 @@ vi.mock('./hooks/useQueueEntries', async () => ({
   useQueueEntries: vi.fn(),
 }));
 
+// The Service queues board reads through useQueueEntryBoard; route it to the useQueueEntries mock
+// above so these tests keep describing the rows the board receives.
+vi.mock('./hooks/useQueueEntryBoard', async () => {
+  const queueEntries = await import('./hooks/useQueueEntries');
+  return { useQueueEntryBoard: (criteria) => queueEntries.useQueueEntries(criteria) };
+});
+
 vi.mocked(useQueueEntries).mockReturnValue({
   queueEntries: [],
   isLoading: false,
