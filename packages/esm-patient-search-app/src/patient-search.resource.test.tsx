@@ -97,4 +97,109 @@ describe('useInfinitePatientSearch', () => {
     expect(mockOpenmrsFetch).toHaveBeenCalledTimes(2);
     expect(mockOpenmrsFetch.mock.calls[1][0]).toContain('startIndex=10');
   });
+
+  describe('with a query of several words', () => {
+    const patient = (name: string, extra: object = {}) => ({
+      uuid: name,
+      person: { personName: { display: name } },
+      identifiers: [],
+      attributes: [],
+      ...extra,
+    });
+
+    const mockPages = (pages: Array<Array<object>>, totalCount = pages.flat().length) =>
+      mockOpenmrsFetch.mockImplementation((url: string) => {
+        const params = new URL(url, 'http://localhost').searchParams;
+        const page = Number(params.get('startIndex') ?? 0) / Number(params.get('limit'));
+        return Promise.resolve({
+          data: { results: pages[page], links: page < pages.length - 1 ? [{ rel: 'next' }] : undefined, totalCount },
+        } as unknown as FetchResponse);
+      });
+
+    const search = (query: string) =>
+      renderHook(({ q }: { q: string }) => useInfinitePatientSearch(q, false, true, 3), {
+        wrapper,
+        initialProps: { q: query },
+      });
+
+    const names = (result: { current: ReturnType<typeof useInfinitePatientSearch> }) =>
+      result.current.data?.map(({ uuid }) => uuid);
+
+    it('returns only the patients matching every word, and counts only those', async () => {
+      mockPages([[patient('Dfoo Bar'), patient('Xwer Bar'), patient('Wer Dfa Fdo')]]);
+      const { result } = search('df wer  FD');
+
+      await waitFor(() => expect(names(result)).toEqual(['Wer Dfa Fdo']));
+      expect(result.current.totalResults).toBe(1);
+      expect(result.current.hasMore).toBe(false);
+      expect(mockOpenmrsFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns every result when no patient matches every word', async () => {
+      mockPages([[patient('Dfoo Bar'), patient('Xwer Bar')]]);
+      const { result } = search('df wer fd');
+
+      await waitFor(() => expect(names(result)).toEqual(['Dfoo Bar', 'Xwer Bar']));
+      expect(result.current.totalResults).toBe(2);
+    });
+
+    it('hides nothing when the server has more results, but puts full matches first in each page', async () => {
+      mockPages([
+        [patient('John Other'), patient('Jane Smith'), patient('John Smith')],
+        [patient('Amy Smith'), patient('Johnny Smith')],
+      ]);
+      const { result } = search('john smith');
+
+      await waitFor(() => expect(names(result)).toEqual(['John Smith', 'John Other', 'Jane Smith']));
+      expect(result.current.totalResults).toBe(5);
+      expect(result.current.hasMore).toBe(true);
+
+      await act(async () => {
+        await result.current.setPage(2);
+      });
+      await waitFor(() =>
+        expect(names(result)).toEqual(['John Smith', 'John Other', 'Jane Smith', 'Johnny Smith', 'Amy Smith']),
+      );
+      expect(result.current.totalResults).toBe(5);
+    });
+
+    it('counts words found in identifiers and attributes', async () => {
+      mockPages([
+        [
+          patient('John One', { identifiers: [{ identifier: '100GEJ' }] }),
+          patient('John Two', { attributes: [{ value: '0599123' }] }),
+          patient('John Three'),
+        ],
+      ]);
+      const { result: identifierResult } = search('john 100gej');
+      await waitFor(() => expect(names(identifierResult)).toEqual(['John One']));
+
+      const { result: attributeResult } = search('john 0599');
+      await waitFor(() => expect(names(attributeResult)).toEqual(['John Two']));
+    });
+
+    it('treats commonly interchanged Arabic letters as the same', async () => {
+      mockPages([[patient('أحمد مصطفى'), patient('فاطمة أحمد'), patient('محمد علي')]]);
+      const { result: firstResult } = search('احمد مصطفي');
+      await waitFor(() => expect(names(firstResult)).toEqual(['أحمد مصطفى']));
+
+      const { result: secondResult } = search('فاطمه احمد');
+      await waitFor(() => expect(names(secondResult)).toEqual(['فاطمة أحمد']));
+    });
+
+    it('does not bring back the left-out patients while the next query loads', async () => {
+      mockPages([[patient('John Other'), patient('John Smith')]]);
+      const { result, rerender } = search('john smith');
+      await waitFor(() => expect(names(result)).toEqual(['John Smith']));
+
+      mockOpenmrsFetch.mockImplementation(() => new Promise(() => {}));
+      rerender({ q: 'mary jones' });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      expect(names(result)).toEqual(['John Smith']);
+      expect(result.current.totalResults).toBe(1);
+    });
+  });
 });
