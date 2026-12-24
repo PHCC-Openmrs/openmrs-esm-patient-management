@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 import {
@@ -9,6 +9,7 @@ import {
   type OmrsOfflineHttpHeaders,
   restBaseUrl,
 } from '@openmrs/esm-framework';
+import { getSearchWords, matchesEveryWord } from './every-word-match';
 import type { PatientSearchResponse, SearchedPatient, User } from './types';
 
 const cachingStrategyHeaders: OmrsOfflineHttpHeaders = {
@@ -45,6 +46,13 @@ export const getUserPropertiesUrl = (userUuid: string) =>
 
 /**
  * A custom React hook for implementing infinite scrolling patient search.
+ *
+ * The server returns patients matching any word of the query, in no useful order. For a query of
+ * several words, patients matching every word are therefore preferred:
+ *   - when the first request already holds every result, only those patients are returned (or all
+ *     of the results, if no patient matches every word);
+ *   - otherwise they are moved to the top of the page they were loaded with. Nothing is left out,
+ *     as patients matching every word may be among the results that are not loaded yet.
  *
  * @param searchQuery - The string to search for in patient records.
  * @param includeDead - Whether to include deceased patients in the search results.
@@ -106,27 +114,65 @@ export function useInfinitePatientSearch(
     },
   );
 
-  // Filter out null patients and patients with null person property to prevent errors
-  // when components access patient.person properties. This filtering happens at the source
-  // (in the hook) to ensure all consumers receive clean, valid data.
-  const mappedData = shouldFetch
-    ? (data
-        ?.flatMap((res) => res.data?.results ?? [])
-        ?.filter((patient): patient is SearchedPatient => patient !== null && patient.person !== null) ?? null)
-    : null;
+  // While a new query loads, `data` still holds the results of the last loaded one (see
+  // `keepPreviousData`), so those have to be matched against the query they were loaded for.
+  const loadedQueryRef = useRef(searchQuery);
+  useEffect(() => {
+    if (!isLoading) {
+      loadedQueryRef.current = searchQuery;
+    }
+  }, [isLoading, searchQuery]);
+  const loadedQuery = isLoading ? loadedQueryRef.current : searchQuery;
+
+  const { patients, onlyEveryWordMatches } = useMemo(() => {
+    if (!shouldFetch || !data) {
+      return { patients: null, onlyEveryWordMatches: false };
+    }
+
+    // Filter out null patients and patients with null person property to prevent errors
+    // when components access patient.person properties. This filtering happens at the source
+    // (in the hook) to ensure all consumers receive clean, valid data.
+    const pages = data.map((res) =>
+      (res.data?.results ?? []).filter(
+        (patient): patient is SearchedPatient => patient !== null && patient.person !== null,
+      ),
+    );
+
+    const words = getSearchWords(loadedQuery);
+    if (words.length < 2) {
+      return { patients: pages.flat(), onlyEveryWordMatches: false };
+    }
+
+    const splitPages = pages.map((page) => {
+      const matches: Array<SearchedPatient> = [];
+      const others: Array<SearchedPatient> = [];
+      page.forEach((patient) => (matchesEveryWord(patient, words) ? matches : others).push(patient));
+      return { matches, others };
+    });
+
+    const isEverythingInFirstPage = !data[0]?.data?.links?.some((link) => link.rel === 'next');
+    if (isEverythingInFirstPage && splitPages[0]?.matches.length) {
+      return { patients: splitPages[0].matches, onlyEveryWordMatches: true };
+    }
+
+    return {
+      patients: splitPages.flatMap(({ matches, others }) => [...matches, ...others]),
+      onlyEveryWordMatches: false,
+    };
+  }, [shouldFetch, data, loadedQuery]);
 
   return useMemo(
     () => ({
-      data: mappedData,
+      data: patients,
       isLoading,
       fetchError: error,
       hasMore: shouldFetch ? (data?.at(-1)?.data?.links?.some((link) => link.rel === 'next') ?? false) : false,
       isValidating,
       setPage: setSize,
       currentPage: size,
-      totalResults: shouldFetch ? (data?.[0]?.data?.totalCount ?? 0) : 0,
+      totalResults: onlyEveryWordMatches ? patients.length : shouldFetch ? (data?.[0]?.data?.totalCount ?? 0) : 0,
     }),
-    [shouldFetch, mappedData, isLoading, error, data, isValidating, setSize, size],
+    [shouldFetch, patients, onlyEveryWordMatches, isLoading, error, data, isValidating, setSize, size],
   );
 }
 
