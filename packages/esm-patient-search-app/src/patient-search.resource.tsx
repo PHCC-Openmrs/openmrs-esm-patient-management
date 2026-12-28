@@ -39,6 +39,9 @@ const patientProperties = [
 
 const patientSearchCustomRepresentation = `custom:(${patientProperties.join(',')})`;
 
+/** The most patients kept in, and shown from, the user's recently viewed list. */
+const maxRecentlyViewedPatients = 5;
+
 export const userPropertiesRepresentation = 'custom:(userProperties)';
 
 export const getUserPropertiesUrl = (userUuid: string) =>
@@ -201,7 +204,7 @@ export function useRecentlyViewedPatients(showRecentlySearchedPatients: boolean 
 
   const userProperties = data?.data?.userProperties;
   const patientsVisited = useMemo(
-    () => userProperties?.patientsVisited?.split(',').filter(Boolean) ?? [],
+    () => userProperties?.patientsVisited?.split(',').filter(Boolean).slice(0, maxRecentlyViewedPatients) ?? [],
     [userProperties],
   );
 
@@ -212,7 +215,7 @@ export function useRecentlyViewedPatients(showRecentlySearchedPatients: boolean 
       }
 
       const uniquePatients = Array.from(new Set([patientUuid, ...patientsVisited]));
-      const mostRecentPatients = uniquePatients.slice(0, 10);
+      const mostRecentPatients = uniquePatients.slice(0, maxRecentlyViewedPatients);
       const newUserProperties = { ...userProperties, patientsVisited: mostRecentPatients.join(',') };
 
       return openmrsFetch(url, {

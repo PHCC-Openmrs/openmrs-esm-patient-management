@@ -2,10 +2,11 @@ import React from 'react';
 import { vi, describe, it, beforeEach, expect } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
-import { type FetchResponse, openmrsFetch } from '@openmrs/esm-framework';
-import { useInfinitePatientSearch } from './patient-search.resource';
+import { type FetchResponse, openmrsFetch, type Session, useSession } from '@openmrs/esm-framework';
+import { useInfinitePatientSearch, useRecentlyViewedPatients } from './patient-search.resource';
 
 const mockOpenmrsFetch = vi.mocked(openmrsFetch);
+const mockUseSession = vi.mocked(useSession);
 
 const queryOf = (url: string) => new URL(url, 'http://localhost').searchParams.get('q') ?? '';
 
@@ -201,5 +202,39 @@ describe('useInfinitePatientSearch', () => {
       expect(names(result)).toEqual(['John Smith']);
       expect(result.current.totalResults).toBe(1);
     });
+  });
+});
+
+describe('useRecentlyViewedPatients', () => {
+  beforeEach(() => {
+    mockUseSession.mockReturnValue({ user: { uuid: 'user-uuid' } } as unknown as Session);
+    mockOpenmrsFetch.mockReset();
+    // A list saved while the limit was still higher than five.
+    mockOpenmrsFetch.mockResolvedValue({
+      data: { userProperties: { patientsVisited: 'a,b,c,d,e,f,g', otherProperty: 'kept' } },
+    } as unknown as FetchResponse);
+  });
+
+  it('returns only the five most recent patients, even when more are saved', async () => {
+    const { result } = renderHook(() => useRecentlyViewedPatients(true), { wrapper });
+
+    await waitFor(() => expect(result.current.recentlyViewedPatientUuids).toEqual(['a', 'b', 'c', 'd', 'e']));
+  });
+
+  it('saves the newly selected patient first and keeps only five', async () => {
+    const { result } = renderHook(() => useRecentlyViewedPatients(true), { wrapper });
+    await waitFor(() => expect(result.current.recentlyViewedPatientUuids).toHaveLength(5));
+
+    await act(async () => {
+      await result.current.updateRecentlyViewedPatients('new');
+    });
+
+    expect(mockOpenmrsFetch).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        method: 'POST',
+        body: { userProperties: { patientsVisited: 'new,a,b,c,d', otherProperty: 'kept' } },
+      }),
+    );
   });
 });
